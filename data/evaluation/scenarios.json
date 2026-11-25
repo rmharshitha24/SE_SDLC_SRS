@@ -1,0 +1,5 @@
+[
+ {"id":"mobile_bank","name":"Mobile bank onboarding","scenario":"A mid-sized Indian commercial bank wants mobile savings account onboarding for resident adults, with identity verification, CKYC lookup, branch escalation for exceptions, consent capture, audit records, and integration with its core banking platform."},
+ {"id":"fintech_wallet","name":"Fintech wallet KYC","scenario":"An Indian payments fintech is building wallet onboarding for individuals and small merchants. It needs risk-based checks, video-assisted verification where applicable, fraud escalation, privacy controls, and APIs to payment and case management systems."},
+ {"id":"cooperative_bank","name":"Co-operative bank onboarding","scenario":"A small Indian co-operative bank wants assisted branch and tablet-based account onboarding, offline handling for connectivity outages, manual compliance review, records and reports, and integration with a legacy core banking system."}
+]
