@@ -1,39 +1,44 @@
-# KYC Requirements Engineering Assistant
+# Banking Requirements Studio
 
-A local-first banking requirements assistant. Describe a banking project in free text (for example KYC, loans, payments, cards, or digital banking); the app infers relevant banking areas, clarifies scope, produces individually reviewed requirements, recommends an SDLC approach, and generates a detailed IEEE-style SRS. It uses retrieval-augmented generation; it does not fine-tune a model.
+A local-first requirements engineering course prototype. Describe a banking project in plain language; the assistant identifies relevant knowledge, asks for missing decisions, drafts reviewable requirements, recommends a delivery model, and prepares an IEEE-style SRS for review.
 
-## Run with a free local LLM
+## Run locally
 
-The default provider is Ollama running on your PC, using `qwen3:0.6b`. No OpenAI API key is required. Model inference is local; initial downloads require internet, and speed depends on your computer's memory/CPU/GPU.
+1. Install [Ollama for Windows](https://ollama.com/download/windows) and open the Ollama app.
+2. In PowerShell, download the default model: `ollama pull qwen2.5:3b`.
+3. In the project folder, create and activate a Python environment:
 
-1. Install Ollama for Windows from https://ollama.com/download/windows and open the Ollama app.
-2. In PowerShell, download the model: `ollama pull qwen3:0.6b`.
-3. From this project folder, set up Python 3.11 and the project: `py -3.11 -m venv .venv`, `.\.venv\Scripts\Activate.ps1`, `pip install -e ".[dev]"`.
-4. Load the RAG files: `python scripts/ingest_kb.py`. First ingestion downloads the sentence-transformers embedding model.
-5. Start the app: `streamlit run app.py`.
+   ```powershell
+   py -3.11 -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install --upgrade pip
+   pip install -e ".[dev]"
+   ```
 
-## Review flow
+4. Copy `.env.example` to `.env` if needed. The default provider is Ollama; no API key is required.
+5. Ingest the bundled knowledge base: `python scripts/ingest_kb.py`. The first ingestion downloads the text embedding model and needs internet access.
+6. Start the app: `streamlit run app.py`.
 
-The app uses one scrollable page, with no page-switching menu. It prepares the relevant clarification questions together, skips details already clear from the brief, and asks follow-ups only when answers leave important ambiguities. Requirement proposals show their rationale, priority, and acceptance criteria. Set every item to **Accept** or **Deny** in one review form; denied items need a reason. The delivery recommendation compares Waterfall, Verification and Validation, RAD, Spiral, Agile, Iterative, and Prototype, explaining project factors, trade-offs, alternatives, and a tailored workflow. Create and review the complete IEEE-style SRS directly on the same page.
+The recommended local model is `qwen2.5:3b`: the 3B parameter size is a more practical starting point for structured requirement drafts than a 0.6B model, while Ollama runs it on the user's computer. Hardware affects speed and whether the model fits in memory. You can change `LLM_MODEL` in `.env` to an installed Ollama model.
 
-The project `.env` is configured for local Ollama. To use a different local model, set `LLM_MODEL` to the model's exact Ollama name. The provider interface can still be configured for OpenAI if desired, but this is optional and may incur API charges.
+## Workflow and review
 
-## Test
+The single-page workflow is: project brief → grouped clarification questions → requirement review → delivery recommendation → SRS preview. Answer what is known and mark unknown decisions as TBD; TBDs should appear as open issues. Each requirement starts undecided and needs an explicit accept or deny decision. Review the generated wording and acceptance criteria before approving the SRS baseline.
 
-Run `python -m pytest -q`. Three fictional evaluation scenarios are in `data/evaluation/scenarios.json`. `python scripts/evaluate.py` runs a simple checklist baseline; a proper benchmark still needs expert-labelled expected outputs.
+The six delivery models are **Waterfall, V-Model, Spiral, Agile, DevSecOps, and Agile-V hybrid**. The system rates project factors from 0 to 5 and compares each model with its target profile. Fit is `100 × (1 − weighted absolute distance ÷ (5 × total factor weight))`. Scores are per-model fit values, not probabilities and not normalized so the top model always receives 100%. The recommendation explains its leading factors, trade-offs, alternatives and a model-specific workflow.
 
-## What the prototype does
+## What is deterministic and what uses an LLM
 
-- Banking-wide checklist-based gap detection with concise initial questions shown together and follow-up questions for remaining ambiguities
-- Sensitive identifier masking and prompt-injection guardrails
-- ChromaDB retrieval over versioned banking, KYC, requirements and SDLC markdown
-- Requirements extraction, quality checks and one rewrite pass
-- Deterministic SDLC factor scoring with a grounded explanation/workflow
-- Per-requirement Accept/Deny review and a detailed IEEE-style SRS preview with functional and quality requirements, verification criteria, delivery rationale, open issues, and traceability
-- JSONL audit logging
+Code handles domain/topic matching, question limits, answer classification, IDs, requirement status, citations, quality checks, SDLC scoring, SRS structure, traceability and validation. The configured LLM drafts requirement wording from supplied facts and may help write prose or factor assessments. Retrieval-augmented generation (RAG) finds passages in the local Markdown knowledge base and attaches source metadata; the project does not fine-tune the model.
 
-## Regulatory and privacy limits
+## Tests and evaluation
 
-The knowledge base provides discovery prompts and official-source links, not legal advice. RBI directions are institution-specific; verify current official requirements with qualified reviewers. Never enter real customer PAN, Aadhaar, phone, email, account or other personal data in this demo.
+Run the offline test suite with `python -m pytest -q`. The tests use fake providers and do not call a real model or network.
 
-This is a course prototype, not a production compliance platform. It does not include institution-grade access management, encryption/key management, multi-user isolation, authoritative automated regulatory updates, or a validated expert benchmark.
+There are **seven** labelled scenarios in `data/evaluation/scenarios.json`. Run deterministic evaluation with `python scripts/evaluate.py`. It reports inferred banking areas, open checklist topics and SDLC agreement against each scenario's expected model labels, and writes `outputs/eval/results.json`.
+
+To run requirements and SDLC generation with the configured provider, start Ollama and run `python scripts/evaluate.py --llm`. This mode uses the local model by default and may take time. It reports requirement count, evidence coverage, quality pass rate, retained invalid-citation rate, open-issue count and elapsed time. It does not modify project files or approve requirements.
+
+## Limits
+
+This is a course prototype, not a production banking platform or legal advice. Knowledge-base notes are prompts for discovery, not statements of legal obligations. A qualified bank reviewer must confirm laws, controls, targets, integrations and retention decisions against current official sources. The prototype does not provide institution-grade access management, multi-user isolation, encryption/key management or an expert-validated benchmark. Avoid entering real customer or account data.

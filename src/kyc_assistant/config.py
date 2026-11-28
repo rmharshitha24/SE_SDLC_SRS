@@ -9,7 +9,7 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     llm_provider: str = "ollama"
-    llm_model: str = "qwen3:0.6b"
+    llm_model: str = "qwen2.5:3b"
     openai_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434"
     audit_log_path: Path = Path("data/audit/events.jsonl")

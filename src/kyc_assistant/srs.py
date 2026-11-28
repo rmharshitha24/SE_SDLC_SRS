@@ -1,189 +1,255 @@
+from __future__ import annotations
+
+from datetime import date
 from pathlib import Path
-from collections import defaultdict
-from kyc_assistant.models import Requirement
+from typing import Any
 
-SECTIONS = [
-    "1 Introduction", "1.1 Purpose", "1.2 Scope", "1.3 Definitions, Acronyms, and Abbreviations", "1.4 References", "1.5 Document Overview",
-    "2 Overall Description", "2.1 Product Perspective", "2.2 Product Functions", "2.3 User Classes and Characteristics", "2.4 Operating Environment", "2.5 Design and Implementation Constraints", "2.6 User Documentation", "2.7 Assumptions and Dependencies",
-    "3 External Interface Requirements", "3.1 User Interfaces", "3.2 Software Interfaces", "3.3 Communications Interfaces",
-    "4 System Features and Functional Requirements", "5 Nonfunctional Requirements", "5.1 Performance Requirements", "5.2 Safety and Reliability Requirements", "5.3 Security and Privacy Requirements", "5.4 Availability and Recoverability", "5.5 Usability and Accessibility", "5.6 Maintainability and Supportability", "5.7 Data Management Requirements", "6 Business Rules and Regulatory Considerations", "7 Verification and Acceptance", "8 SDLC Recommendation", "9 Requirements Traceability Matrix", "10 Open Issues and Decisions", "Appendix A: Glossary"
-]
+from kyc_assistant.checklist import classify_answer
+from kyc_assistant.models import OpenIssue, Requirement
+from kyc_assistant.quality import normalize_acceptance_criteria
 
-CATEGORY_HINTS = {
-    "functional": "Functional and Business Requirements", "business": "Functional and Business Requirements",
-    "security": "Security, Privacy, and Risk Requirements", "privacy": "Security, Privacy, and Risk Requirements", "regulatory": "Security, Privacy, and Risk Requirements",
-    "performance": "Performance, Availability, and Recovery Requirements", "availability": "Performance, Availability, and Recovery Requirements", "reliability": "Performance, Availability, and Recovery Requirements",
-    "integration": "External Interface and Integration Requirements", "interface": "External Interface and Integration Requirements",
-    "data-management": "Data and Records Requirements", "data": "Data and Records Requirements",
-    "audit/reporting": "Audit and Reporting Requirements", "audit": "Audit and Reporting Requirements",
-    "usability": "Usability and Accessibility Requirements", "operational": "Operations and Support Requirements",
+SECTION_CATEGORIES = {
+    "3.1.2 Software interfaces": {"integration"},
+    "3.2 Functional requirements": {"functional", "business"},
+    "3.3 Performance requirements": {"performance"},
+    "3.6.1 Reliability and availability": {"availability", "reliability"},
+    "3.6.2 Security and privacy": {"security", "privacy"},
+    "3.6.3 Usability": {"usability"},
+    "3.6.4 Maintainability and operations": {"operational"},
+    "3.6.5 Audit and reporting": {"audit/reporting", "audit"},
+    "3.4 Data and logical database requirements": {"data-management", "data"},
+    "3.5 Design constraints and regulatory requirements": {"regulatory"},
+}
+CATEGORY_ORDER = ["regulatory", "security", "privacy", "performance", "availability", "integration", "data-management", "audit/reporting", "usability", "operational", "functional", "business"]
+PLACEHOLDER_TEXT = ("to be confirmed.", "to be confirmed", "add definitions", "no source reference supplied", "approved for the service", "as per policy", "defined by the bank")
+GLOSSARY = {
+    "SRS": "Software Requirements Specification", "FR": "Functional Requirement", "RTM": "Requirements Traceability Matrix",
+    "KYC": "Know Your Customer", "CKYC": "Central Know Your Customer", "PAN": "Permanent Account Number",
+    "OTP": "One-Time Password", "RBI": "Reserve Bank of India", "RTO": "Recovery Time Objective", "RPO": "Recovery Point Objective",
 }
 
-def _workflow_text(value):
-    if isinstance(value, (list, tuple, set)):
-        return "; ".join(str(item) for item in value)
-    return str(value or "")
 
-def _add_bullets(doc, values, fallback):
-    values = [str(x) for x in values if str(x).strip()]
-    if not values:
-        values = [fallback]
-    for value in values:
-        doc.add_paragraph(value, style="List Bullet")
+def _text(value: Any) -> str:
+    if value is None: return ""
+    if isinstance(value, (list, tuple, set)): return "; ".join(_text(v) for v in value if v is not None)
+    return str(value)
 
-def _add_req_table(doc, requirements):
-    table = doc.add_table(rows=1, cols=5)
+
+def _issue_dict(issue: Any) -> dict[str, str]:
+    if isinstance(issue, dict): return {k: _text(v) for k, v in issue.items()}
+    if hasattr(issue, "model_dump"): return {k: _text(v) for k, v in issue.model_dump().items()}
+    return {"issue_id": "", "topic": str(issue), "description": str(issue), "suggested_owner": "Product owner", "target_gate": "Before pilot"}
+
+
+def _primary_category(requirement: Requirement) -> str:
+    cats = {c.lower() for c in requirement.categories}
+    return next((c for c in CATEGORY_ORDER if c in cats), next(iter(cats), "functional"))
+
+
+def _requirements_for(requirements: list[Requirement], categories: set[str]) -> list[Requirement]:
+    return [r for r in requirements if _primary_category(r) in categories]
+
+
+def _add_requirement_table(doc, requirements: list[Requirement], issue_ref: str = "") -> None:
+    if not requirements:
+        doc.add_paragraph("No requirements in this category." + (f" See {issue_ref} for unresolved decisions." if issue_ref else ""))
+        return
+    table = doc.add_table(rows=1, cols=4)
     table.style = "Table Grid"
-    headers = ["ID / Priority", "Requirement shall", "Source / rationale", "Acceptance criteria / dependencies", "Evidence / rules"]
-    for cell, label in zip(table.rows[0].cells, headers):
-        cell.text = label
+    for cell, label in zip(table.rows[0].cells, ["ID", "Requirement", "Priority", "Acceptance criteria"]): cell.text = label
     for req in requirements:
         cells = table.add_row().cells
-        values = [
-            f"{req.requirement_id}\n{req.priority.upper()}", req.statement,
-            f"Source: {req.source or 'Stakeholder input (detail not recorded)'}\nRationale: {req.business_justification or 'Confirm with stakeholder.'}",
-            "Acceptance:\n" + ("\n".join(f"• {criterion}" for criterion in req.acceptance_criteria) or "To be confirmed.") + "\nDependencies: " + (", ".join(req.dependencies) or "None identified"),
-            "; ".join(req.citations + req.applicable_regulations) or "No source reference supplied.",
-        ]
-        for cell, value in zip(cells, values):
-            cell.text = value
-    return table
+        for cell, value in zip(cells, [req.requirement_id, req.statement, req.priority.upper(), "\n".join(req.acceptance_criteria)]): cell.text = value
 
-def generate_srs(path: Path, scenario: str, requirements: list[Requirement], ranking: list[dict], rationale: str, workflow: list[dict], answers: dict[str, str] | None = None, domain: str = "General banking project") -> dict:
+
+def _verification_method(requirement: Requirement) -> str:
+    category = _primary_category(requirement)
+    if category in {"security", "privacy", "regulatory", "audit/reporting"}: return "Inspection and test"
+    if category in {"performance", "availability"}: return "Measurement and test"
+    if category == "usability": return "Demonstration with representative users"
+    return "Test against acceptance criteria"
+
+
+def _derive_open_issues(answers: dict[str, str], open_issues: list[Any] | None, denied: list[Requirement], requirements: list[Requirement] | None = None) -> list[dict[str, str]]:
+    issues = [_issue_dict(item) for item in (open_issues or [])]
+    next_id = len(issues) + 1
+    existing = {item.get("topic", "").casefold() for item in issues}
+    for topic, answer in answers.items():
+        status = classify_answer(answer)
+        if status == "vague" and topic.casefold() not in existing:
+            owner = "Bank compliance owner" if any(w in topic.lower() for w in ("country", "regulat", "compliance", "retention")) else "Service owner" if any(w in topic.lower() for w in ("performance", "availability", "uptime")) else "Product owner"
+            issues.append({"issue_id": f"OI-{next_id:02d}", "topic": topic, "description": f"The project decision for {topic} is not yet known.", "suggested_owner": owner, "target_gate": "Before pilot"})
+            existing.add(topic.casefold()); next_id += 1
+    for req in denied:
+        issues.append({"issue_id": f"OI-{next_id:02d}", "topic": f"Denied requirement {req.requirement_id}", "description": f"Requirement denied: {req.statement}. Reason: {req.review_note or 'No reason recorded'}", "suggested_owner": "Product owner", "target_gate": "Before scope baseline"})
+        next_id += 1
+    for req in [r for r in denied if r.quality_flags]:
+        issues.append({"issue_id": f"OI-{next_id:02d}", "topic": f"Quality review {req.requirement_id}", "description": "; ".join(req.quality_flags), "suggested_owner": "Requirements owner", "target_gate": "Before requirement approval"})
+        next_id += 1
+    for req in (requirements or []):
+        if req.quality_flags or req.confidence < .4:
+            description = "; ".join(req.quality_flags) or f"Confidence is {req.confidence:.2f}; confirm the requirement with its source."
+            issues.append({"issue_id": f"OI-{next_id:02d}", "topic": f"Review {req.requirement_id}", "description": description, "suggested_owner": "Requirements owner", "target_gate": "Before requirements baseline"})
+            next_id += 1
+    return issues
+
+
+def validate_srs(requirements: list[Requirement], answers: dict[str, str] | None = None, open_issues: list[Any] | None = None) -> dict[str, Any]:
+    answers, open_issues = answers or {}, [_issue_dict(item) for item in (open_issues or [])]
+    issues: list[str] = []
+    ids = [req.requirement_id for req in requirements]
+    if len(ids) != len(set(ids)): issues.append("Requirement IDs must be unique.")
+    for req in requirements:
+        if not req.source: issues.append(f"{req.requirement_id} has no source.")
+        if not req.acceptance_criteria: issues.append(f"{req.requirement_id} has no acceptance criteria.")
+        if any(phrase in req.statement.lower() for phrase in PLACEHOLDER_TEXT): issues.append(f"{req.requirement_id} contains placeholder wording.")
+        if "tbd" in req.statement.lower(): issues.append(f"{req.requirement_id} contains TBD in its requirement text.")
+    issue_topics = " ".join(f"{i.get('topic', '')} {i.get('description', '')}" for i in open_issues).lower()
+    for topic, answer in answers.items():
+        if classify_answer(answer) == "vague" and topic.lower() not in issue_topics:
+            issues.append(f"Unresolved answer '{topic}' has no open issue.")
+    return {"ok": not issues, "issues": issues}
+
+
+def generate_srs(path: Path, scenario: str, requirements: list[Requirement], ranking: list[dict], rationale: str, workflow: list[dict], answers: dict[str, str] | None = None, domain: str = "General banking project", *, answers_by_topic: dict[str, str] | None = None, open_issues: list[Any] | None = None, exclusions: list[str] | None = None, denied: list[Requirement] | None = None, factors: dict[str, Any] | None = None, baseline_approved: bool = False) -> dict[str, Any]:
     from docx import Document
     from docx.shared import Inches, Pt
     from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
 
-    answers = answers or {}
+    answers = answers_by_topic or answers or {}
+    exclusions = exclusions or []
+    denied = denied or []
+    approved = [r for r in requirements if r.approval_status == "accepted"]
+    for req in approved:
+        req.acceptance_criteria = normalize_acceptance_criteria(req.statement, req.acceptance_criteria)
+    issues = _derive_open_issues(answers, open_issues, denied, approved)
+    validation = validate_srs(approved, answers, issues)
+    today = date.today().isoformat()
     doc = Document()
     section = doc.sections[0]
-    section.top_margin = Inches(.65)
-    section.bottom_margin = Inches(.65)
-    section.left_margin = Inches(.7)
-    section.right_margin = Inches(.7)
-    normal = doc.styles["Normal"]
-    normal.font.name = "Arial"
-    normal.font.size = Pt(9)
+    section.top_margin = Inches(.65); section.bottom_margin = Inches(.65); section.left_margin = Inches(.7); section.right_margin = Inches(.7)
+    doc.styles["Normal"].font.name = "Arial"; doc.styles["Normal"].font.size = Pt(9)
+    title = doc.add_heading("Software Requirements Specification", 0); title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    subtitle = doc.add_paragraph(f"{domain} · Version 1.0 · {today}"); subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    status = "Approved baseline" if baseline_approved else "Draft for review"
+    doc.add_paragraph(f"Document status: {status}" + (f" · Approved on {today}" if baseline_approved else ""))
+    header = section.header.paragraphs[0]; header.text = f"{domain} | SRS v1.0"
+    footer = section.footer.paragraphs[0]; footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    footer.add_run("Page ")
+    field = OxmlElement("w:fldSimple"); field.set(qn("w:instr"), "PAGE"); footer._p.append(field)
 
-    title = doc.add_heading("Software Requirements Specification", 0)
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    subtitle = doc.add_paragraph("IEEE-style structure · Banking project requirements baseline")
-    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    doc.add_paragraph(f"Project area(s): {domain}")
-    doc.add_paragraph("Document status: Draft for stakeholder review" if not all(r.approval_status == "accepted" for r in requirements) else "Document status: Approved requirement baseline")
-    doc.add_paragraph("Version: 1.0 | Prepared by: Requirements Engineering Assistant | Approval authority: Project stakeholders")
-    doc.add_heading("Document Control", level=1)
-    control = doc.add_table(rows=1, cols=4); control.style = "Table Grid"
-    for cell, text in zip(control.rows[0].cells, ["Version", "Date", "Change", "Approval"]): cell.text = text
-    row = control.add_row().cells
-    for cell, text in zip(row, ["1.0", "Generated on issue", "Initial reviewed requirements baseline", "Pending stakeholder sign-off"]): cell.text = text
+    doc.add_heading("1 Introduction", level=1)
+    doc.add_heading("1.1 Purpose", level=2)
+    doc.add_paragraph(f"This specification records the reviewed requirements and acceptance basis for {domain.lower()}. It gives product, engineering, testing and operations stakeholders a shared reference for design, delivery and validation.")
+    doc.add_heading("1.2 Scope", level=2); doc.add_paragraph(scenario.strip() or "Project scope is recorded through the accepted requirements.")
+    doc.add_paragraph("Exclusions: " + ("; ".join(exclusions) if exclusions else "No exclusions were recorded."))
+    doc.add_heading("1.3 Definitions", level=2); doc.add_paragraph("SRS: Software Requirements Specification. Requirement IDs identify reviewed statements and are used in verification and traceability.")
+    used_text = " ".join([scenario] + [r.statement for r in approved] + list(answers.values())).upper()
+    doc.add_heading("1.4 References", level=2)
+    references = sorted({str(ev.get("title")) for r in approved for ev in r.evidence if ev.get("title")})
+    doc.add_paragraph("Project brief and clarification answers." + (" Knowledge-base sources: " + "; ".join(references) + "." if references else ""))
+    doc.add_heading("1.5 Overview", level=2); doc.add_paragraph("Section 2 describes the product and constraints. Section 3 specifies system requirements. Sections 4 and 5 record delivery and verification. Sections 6 and 7 provide traceability and unresolved decisions.")
 
-    approved = [r for r in requirements if r.approval_status == "accepted"]
-    denied = [r for r in requirements if r.approval_status == "rejected"]
-    groups = defaultdict(list)
+    doc.add_heading("2 Overall Description", level=1)
+    doc.add_heading("2.1 Product perspective", level=2); doc.add_paragraph(f"The product is defined by the project brief for {domain.lower()}. Interfaces and dependencies are stated only where supplied by project stakeholders.")
+    doc.add_heading("2.2 Product functions", level=2)
+    table = doc.add_table(rows=1, cols=3); table.style = "Table Grid"
+    for cell, val in zip(table.rows[0].cells, ["Requirement group", "Count", "IDs"]): cell.text = val
+    for category in sorted({c for r in approved for c in r.categories}):
+        selected = [r for r in approved if category in r.categories]
+        row = table.add_row().cells
+        for cell, val in zip(row, [category, str(len(selected)), ", ".join(r.requirement_id for r in selected)]): cell.text = val
+    if not approved: doc.add_paragraph("No requirements have been accepted yet.")
+    doc.add_heading("2.3 User classes", level=2)
+    role_answer = next((a for q, a in answers.items() if any(term in q.lower() for term in ("role", "who will use", "user"))), None)
+    doc.add_paragraph(role_answer or "Not yet decided (see open issue for user roles)." if issues and any("role" in i.get("topic", "").lower() for i in issues) else (role_answer or "User classes are described in the accepted requirements and project brief."))
+    doc.add_heading("2.4 Operating environment", level=2)
+    channel_answer = next((a for q, a in answers.items() if any(term in q.lower() for term in ("channel", "device", "platform", "environment"))), None)
+    doc.add_paragraph(channel_answer or "The operating environment is limited to channels and platforms explicitly stated in the project brief and accepted requirements.")
+    doc.add_heading("2.5 Constraints", level=2); doc.add_paragraph("Constraints are limited to the accepted requirements and confirmed stakeholder answers. No external provider, target or regulation is assumed.")
+    doc.add_heading("2.6 Assumptions, dependencies and exclusions", level=2)
+    doc.add_paragraph("Exclusions: " + ("; ".join(exclusions) if exclusions else "No exclusions were recorded."))
+    deps = [f"{q}: {a}" for q, a in answers.items() if classify_answer(a) == "answered" and any(term in q.lower() for term in ("integrat", "system", "connect", "consent", "retention", "rule"))]
+    for item in deps: doc.add_paragraph(item, style="List Bullet")
+    if not deps: doc.add_paragraph("No additional assumptions or dependencies were confirmed.")
+
+    doc.add_heading("3 Specific Requirements", level=1)
+    issue_pointer = "See Section 7"
+    doc.add_heading("3.1 External interfaces", level=2)
+    doc.add_paragraph("External interfaces are specified in the subsections below. Exact interface details remain open where not stated by the project owner.")
+    doc.add_heading("3.1.1 User interfaces", level=3)
+    doc.add_paragraph("User-facing functional behavior is specified under 3.2; usability requirements are specified under 3.6.3.")
+    doc.add_heading("3.1.2 Software interfaces", level=3)
+    _add_requirement_table(doc, _requirements_for(approved, SECTION_CATEGORIES["3.1.2 Software interfaces"]), issue_pointer)
+    doc.add_heading("3.1.3 Communications interfaces", level=3)
+    doc.add_paragraph("Communication protocols, payload formats and service targets are not specified unless included in accepted integration requirements.")
+    for section_name, categories in SECTION_CATEGORIES.items():
+        if section_name == "3.1.2 Software interfaces":
+            continue
+        if section_name.startswith("3.6.") and not any(p.text == "3.6 Software system attributes" for p in doc.paragraphs):
+            doc.add_heading("3.6 Software system attributes", level=2)
+        doc.add_heading(section_name, level=2)
+        section_reqs = _requirements_for(approved, categories)
+        # Only primary-category placement is allowed; avoid repeating a multi-category requirement.
+        section_reqs = [r for r in section_reqs if _primary_category(r) in categories]
+        _add_requirement_table(doc, section_reqs, issue_pointer)
+    doc.add_heading("4 SDLC recommendation and rationale", level=1)
+    if ranking:
+        table = doc.add_table(rows=1, cols=3); table.style = "Table Grid"
+        for c, v in zip(table.rows[0].cells, ["Rank", "Model", "Fit score"]): c.text = v
+        for idx, item in enumerate(ranking, 1):
+            row = table.add_row().cells
+            for c, v in zip(row, [str(idx), item["model"], f"{item['score']}%"]): c.text = v
+        doc.add_paragraph(rationale or "No rationale was recorded.")
+    else: doc.add_paragraph("No delivery model has been recommended.")
+    doc.add_heading("Project factors", level=2)
+    for factor, value in (factors or {}).items(): doc.add_paragraph(f"{factor.replace('_', ' ').title()}: {value}.", style="List Bullet")
+    for phase in workflow:
+        if not isinstance(phase, dict): continue
+        doc.add_heading(str(phase.get("phase") or phase.get("title") or "Delivery phase"), level=2)
+        for key, label in (("entry_criteria", "Entry"), ("exit_criteria", "Exit"), ("approval_gate", "Approval gate")):
+            if phase.get(key): doc.add_paragraph(f"{label}: {_text(phase[key])}")
+        activities = phase.get("activities", [])
+        for activity in activities:
+            doc.add_paragraph(_text(activity.get("activity")) + (f" (Owner: {_text(activity.get('role'))}; deliverables: {_text(activity.get('deliverables'))}; controls: {_text(activity.get('controls'))})" if isinstance(activity, dict) else _text(activity)), style="List Bullet")
+
+    doc.add_heading("5 Verification and acceptance", level=1)
+    verification = doc.add_table(rows=1, cols=4); verification.style = "Table Grid"
+    for c, v in zip(verification.rows[0].cells, ["Requirement ID", "Acceptance criteria", "Method", "Status"]): c.text = v
     for req in approved:
-        group = next((CATEGORY_HINTS[c.lower()] for c in req.categories if c.lower() in CATEGORY_HINTS), "Other Project Requirements")
-        groups[group].append(req)
+        row = verification.add_row().cells
+        for c, v in zip(row, [req.requirement_id, "\n".join(req.acceptance_criteria), _verification_method(req), "Accepted for baseline"]): c.text = v
+    if not approved: doc.add_paragraph("No accepted requirements are ready for verification.")
 
-    text_sections = {
-        "1.1 Purpose": f"This Software Requirements Specification (SRS) defines the reviewed functional and quality requirements for {domain.lower()}. It provides a shared basis for design, implementation, verification, estimation, and change control. It follows a conventional IEEE-style SRS organization; it is a project document and must be reviewed by the responsible stakeholders.",
-        "1.2 Scope": f"Project brief: {scenario}\n\nThe product boundary, included channels, organizational entities, geographic scope, and release boundaries must be confirmed where not explicit in the approved requirements.",
-        "1.3 Definitions, Acronyms, and Abbreviations": "SRS — Software Requirements Specification; FR — Functional Requirement; NFR — Nonfunctional Requirement; RTM — Requirements Traceability Matrix; TBD — To Be Determined. Add project-specific banking, transaction, role, and system terms before baseline approval.",
-        "1.4 References": "Project brief, clarification responses, accepted requirements, and any source references listed with individual requirements.",
-        "1.5 Document Overview": "Section 2 describes the product context and constraints. Section 3 describes external interfaces. Sections 4–6 specify functional, quality, data, business, and compliance requirements. Sections 7–9 cover verification, the selected lifecycle, and traceability. Section 10 records unresolved decisions.",
-        "2.1 Product Perspective": "The product is a banking solution within an existing organizational and technology environment. Confirm authoritative systems of record, upstream and downstream services, vendor boundaries, manual processes, and migration needs before design approval.",
-        "2.2 Product Functions": f"The approved register contains {len(approved)} requirements across {len(groups)} categories. The system is expected to support only the functions represented by accepted requirements in Section 4 and the associated interfaces in Section 3.",
-        "2.3 User Classes and Characteristics": "Expected user classes may include customers or applicants, bank operations staff, reviewers/approvers, administrators, auditors, support personnel, and service integrations. Confirm each role’s tasks, access level, training needs, and separation-of-duties rules.",
-        "2.4 Operating Environment": "Confirm web/mobile/branch channels, supported browsers and devices, hosting model, network conditions, deployment environments, identity provider, and operational monitoring arrangements. Values not stated in the brief remain TBD.",
-        "2.5 Design and Implementation Constraints": "The solution follows the approved architecture, security controls, banking policies, jurisdictional rules, data residency needs, interface contracts, and delivery constraints recorded for the project.",
-        "2.6 User Documentation": "Provide role-appropriate help, operating procedures, administrator guidance, support runbooks, and release notes as confirmed by the product owner. Documentation formats and languages are TBD unless specified.",
-        "2.7 Assumptions and Dependencies": "Clarification responses are recorded below. Any assumption is provisional until its named owner confirms it. Dependencies may include identity services, core banking, payment/credit networks, document services, notification providers, and data sources where applicable.",
-        "3.1 User Interfaces": "The user interface must implement the accepted user-facing requirements and meet the usability and accessibility needs of the intended roles. Screen inventory, supported languages, accessibility target, and design system are TBD if not specified.",
-        "3.2 Software Interfaces": "Interfaces must be defined through approved contracts covering purpose, owner, authentication, request/response fields, validation, error handling, versioning, timeouts, retries, and audit needs. Exact systems and API contracts are TBD where absent.",
-        "3.3 Communications Interfaces": "Confirm protocols, encryption in transit, network zones, asynchronous messaging needs, payload limits, and failure/retry behavior for every external connection. No protocol or vendor is assumed by this SRS unless an accepted requirement states it.",
-        "5.1 Performance Requirements": "Only measurable targets stated in accepted requirements are binding. Define expected transaction volumes, peak load, concurrent users, response-time percentiles, batch windows, and capacity growth before performance testing; unspecified values are TBD.",
-        "5.2 Safety and Reliability Requirements": "The solution should prevent incomplete or inconsistent business transactions and provide controlled error handling. Confirm business-critical failure modes, reconciliation controls, data consistency expectations, and operational escalation paths.",
-        "5.3 Security and Privacy Requirements": "Apply least privilege, strong authentication, secure session handling, protected secrets, encryption, secure development, monitoring, and privacy controls as required by approved policy and accepted requirements. Confirm data classification, threat model, consent, retention, deletion, and incident-response obligations with owners.",
-        "5.4 Availability and Recoverability": "Define service hours, availability objective, planned maintenance, backup frequency, recovery time objective (RTO), recovery point objective (RPO), failover, and degraded-mode behavior with service owners. Values not present in the brief are TBD.",
-        "5.5 Usability and Accessibility": "The product should support the tasks of each confirmed user class with understandable feedback, validation, and recovery from common errors. Confirm accessibility standards, supported languages, and usability acceptance measures.",
-        "5.6 Maintainability and Supportability": "Define environments, deployment and rollback procedures, logging/monitoring, support ownership, incident severity, patching, configuration management, and maintenance windows with engineering and operations owners.",
-        "5.7 Data Management Requirements": "Define data ownership, source of truth, data dictionary, quality checks, classification, consent/legal basis, retention and disposal, audit history, migration, reconciliation, residency, and backup requirements. Unspecified values must be resolved before production approval.",
-        "6 Business Rules and Regulatory Considerations": "This section records the business rules and regulatory controls included in the accepted requirements. Each mapping is linked to its requirement and source so the project team can maintain it through delivery.",
-        "7 Verification and Acceptance": "Each accepted requirement must be verified against its stated acceptance criteria. Verification methods may include inspection, analysis, demonstration, and test. Test data must be synthetic or appropriately approved. Trace failed tests to requirement IDs, record defects, and obtain stakeholder sign-off for the release baseline.",
-        "10 Open Issues and Decisions": "Resolve each TBD, assumption, dependency, and low-confidence item with an owner and target date before the affected design or release gate. Denied requirements are excluded from this baseline and listed for review history.",
-        "Appendix A: Glossary": "Add definitions for project-specific products, roles, transaction states, systems, controls, and acronyms before baseline approval.",
-    }
+    doc.add_heading("6 Requirements traceability matrix", level=1)
+    matrix = doc.add_table(rows=1, cols=7); matrix.style = "Table Grid"
+    for c, v in zip(matrix.rows[0].cells, ["Req ID", "Source", "KB evidence", "Regulations", "Criteria count", "Verification method", "Status"]): c.text = v
+    for req in approved:
+        row = matrix.add_row().cells
+        for c, v in zip(row, [req.requirement_id, req.source or "Not recorded", ", ".join(req.citations) or "No KB evidence (project-specific requirement)", ", ".join(req.applicable_regulations) or "None identified", str(len(req.acceptance_criteria)), _verification_method(req), "Accepted"]): c.text = v
+    if not approved: doc.add_paragraph("No accepted requirements are available for traceability.")
 
-    for title_text in SECTIONS:
-        level = 1 if title_text.split()[0].rstrip(".").isdigit() and title_text.count(".") == 0 else 2
-        doc.add_heading(title_text, level=level)
-        if title_text in text_sections:
-            for para in text_sections[title_text].split("\n\n"):
-                doc.add_paragraph(para)
-        if title_text == "2.7 Assumptions and Dependencies":
-            _add_bullets(doc, [f"Clarification: {q} — Answer: {a}" for q, a in answers.items()], "No clarification answers recorded.")
-        if title_text == "4 System Features and Functional Requirements":
-            doc.add_paragraph("Each row is an individually reviewed requirement. The wording, rationale, source, acceptance criteria, dependencies, and evidence are retained for implementation and verification.")
-            for group, items in groups.items():
-                doc.add_heading(group, level=3)
-                for req in items:
-                    doc.add_heading(f"{req.requirement_id} · {req.priority.upper()}", level=4)
-                    doc.add_paragraph(req.statement)
-                    doc.add_paragraph("Rationale: " + (req.business_justification or "Confirm with stakeholder."))
-                    doc.add_paragraph("Source: " + (req.source or "Stakeholder input (detail not recorded)"))
-                    _add_bullets(doc, req.acceptance_criteria, "Acceptance criteria to be confirmed.")
-                    doc.add_paragraph("Dependencies: " + (", ".join(req.dependencies) or "None identified"))
-                    doc.add_paragraph("Evidence: " + ("; ".join(req.citations + req.applicable_regulations) or "No citation supplied; reviewer confirmation required."))
-            if not approved:
-                doc.add_paragraph("No accepted requirements are present.")
-        if title_text == "6 Business Rules and Regulatory Considerations":
-            rules = [r for r in approved if r.applicable_regulations or r.citations]
-            if rules:
-                table = doc.add_table(rows=1, cols=4); table.style = "Table Grid"
-                for cell, label in zip(table.rows[0].cells, ["Requirement", "Applicable rules stated", "Evidence citations", "Review status"]): cell.text = label
-                for req in rules:
-                    cells = table.add_row().cells
-                    for cell, value in zip(cells, [req.requirement_id, "; ".join(req.applicable_regulations) or "Not specified", "; ".join(req.citations) or "No source reference", "Included in accepted requirement set"]): cell.text = value
-            else:
-                doc.add_paragraph("No specific regulatory mappings are included because none were identified in the accepted requirements.")
-        if title_text == "7 Verification and Acceptance":
-            doc.add_paragraph("The acceptance criteria listed in Section 4 form the requirement-level acceptance basis. Any criteria that remain qualitative or TBD must be made measurable before test execution.")
-            _add_bullets(doc, [f"{r.requirement_id}: {criterion}" for r in approved for criterion in r.acceptance_criteria], "No requirement-level acceptance criteria are recorded.")
-        if title_text == "8 SDLC Recommendation":
-            chosen = ranking[0]["model"] if ranking else "Not selected"
-            doc.add_paragraph(f"Recommended model: {chosen}.")
-            doc.add_paragraph(rationale or "No project-specific rationale was supplied.")
-            if ranking:
-                table = doc.add_table(rows=1, cols=3); table.style = "Table Grid"
-                for cell, label in zip(table.rows[0].cells, ["Rank", "Model", "Relative fit"]): cell.text = label
-                for index, item in enumerate(ranking, 1):
-                    cells = table.add_row().cells
-                    for cell, value in zip(cells, [str(index), str(item.get("model", "")), f"{item.get('score', 0)}%"]): cell.text = value
-            for index, phase in enumerate(workflow, 1):
-                if isinstance(phase, dict):
-                    doc.add_heading(str(phase.get("title") or phase.get("phase") or phase.get("name") or f"Phase {index}"), level=3)
-                    entries = phase.get("activities") or phase.get("items") or phase.get("tasks") or []
-                    if isinstance(entries, (dict, str)): entries = [entries]
-                    for entry in entries:
-                        if isinstance(entry, dict):
-                            details = []
-                            if entry.get("role"): details.append("Owner: " + str(entry["role"]))
-                            if entry.get("deliverables"): details.append("Deliverables: " + _workflow_text(entry["deliverables"]))
-                            if entry.get("controls"): details.append("Controls: " + _workflow_text(entry["controls"]))
-                            doc.add_paragraph(str(entry.get("activity") or entry.get("name") or entry.get("task") or "Activity") + (" (" + "; ".join(details) + ")" if details else ""), style="List Bullet")
-                        else: doc.add_paragraph(str(entry), style="List Bullet")
-                else: doc.add_paragraph(str(phase), style="List Bullet")
-        if title_text == "9 Requirements Traceability Matrix":
-            _add_req_table(doc, approved)
-        if title_text == "10 Open Issues and Decisions":
-            _add_bullets(doc, [f"{r.requirement_id}: {a}" for r in approved for a in r.assumptions], "No requirement assumptions recorded.")
-            if denied:
-                doc.add_paragraph(f"{len(denied)} requirement(s) were denied and are excluded from this SRS baseline: " + ", ".join(r.requirement_id for r in denied))
-            _add_bullets(doc, [f"{r.requirement_id}: no source reference was supplied." for r in approved if not r.citations], "Source references are recorded where available.")
+    doc.add_heading("7 Open issues, assumptions and exclusions", level=1)
+    issue_table = doc.add_table(rows=1, cols=5); issue_table.style = "Table Grid"
+    for c, v in zip(issue_table.rows[0].cells, ["ID", "Topic", "What is missing", "Suggested owner", "Needed before"]): c.text = v
+    for item in issues:
+        row = issue_table.add_row().cells
+        for c, v in zip(row, [item.get("issue_id") or f"OI-{issues.index(item)+1:02d}", item.get("topic", "Open decision"), item.get("description", "Decision needed"), item.get("suggested_owner", "Product owner"), item.get("target_gate", "Before pilot")]): c.text = v
+    if not issues: doc.add_paragraph("No open issues were recorded.")
+    doc.add_paragraph("Exclusions: " + ("; ".join(exclusions) if exclusions else "No exclusions were recorded."))
+    doc.add_heading("Appendix A Glossary", level=1)
+    glossary = [(term, meaning) for term, meaning in GLOSSARY.items() if term in used_text]
+    for term, meaning in glossary: doc.add_paragraph(f"{term}: {meaning}", style="List Bullet")
+    if not glossary: doc.add_paragraph("No project-specific acronyms were identified.")
+    doc.add_heading("Appendix B Revision history and approvals", level=1)
+    history = doc.add_table(rows=1, cols=4); history.style = "Table Grid"
+    for c, v in zip(history.rows[0].cells, ["Version", "Date", "Change", "Approval"]): c.text = v
+    row = history.add_row().cells
+    for c, v in zip(row, ["1.0", today, "Initial generated draft", "Approved by project owner" if baseline_approved else "Pending project owner review"]): c.text = v
 
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(path)
-    traceable = sum(bool(r.source and r.acceptance_criteria and r.citations) for r in approved)
-    coverage = traceable / max(len(approved), 1)
-    valid = bool(approved) and all(r.requirement_id and r.source and r.acceptance_criteria for r in approved)
-    return {"path": str(path), "requirements": len(approved), "traceability_coverage": coverage, "validation_pass": valid}
+    validation = validate_srs(approved, answers, issues)
+    return {"path": str(path), "requirements": len(approved), "traceability_coverage": sum(bool(r.source and r.acceptance_criteria and r.citations) for r in approved) / max(len(approved), 1), "validation_pass": validation["ok"], "validation": validation, "open_issues": len(issues)}

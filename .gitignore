@@ -7,3 +7,5 @@ __pycache__/
 data/chroma/
 data/audit/*.jsonl
 outputs/generated/
+
+outputs/eval/

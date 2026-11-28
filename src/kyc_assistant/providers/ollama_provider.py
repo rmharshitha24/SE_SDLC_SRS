@@ -3,14 +3,17 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from typing import Any
 from pydantic import BaseModel, ValidationError
+from kyc_assistant.errors import TruncatedOutput
 
 class OllamaConnectionError(RuntimeError):
     pass
 
 class OllamaLLM:
-    def __init__(self, model: str, base_url: str = "http://localhost:11434") -> None:
+    def __init__(self, model: str, base_url: str = "http://localhost:11434", num_ctx: int = 4096, num_predict: int = 2048) -> None:
         self.model=model
         self.base_url=base_url.rstrip("/")
+        self.num_ctx=num_ctx
+        self.num_predict=num_predict
 
     def _send(self, payload: dict[str, Any]) -> dict[str, Any]:
         request=Request(self.base_url+"/api/chat",data=json.dumps(payload).encode("utf-8"),headers={"Content-Type":"application/json"},method="POST")
@@ -25,9 +28,10 @@ class OllamaLLM:
             "messages":[{"role":"user","content":prompt+"\n\nReturn a concise response matching this JSON schema exactly:\n"+json.dumps(schema.model_json_schema())}],
             "format":schema.model_json_schema(),
             "stream":False,
-            "think":False,
-            "options":{"temperature":0.15,"repeat_penalty":1.12,"repeat_last_n":128,"num_predict":1024},
+            "options":{"temperature":0.15,"repeat_penalty":1.05,"repeat_last_n":128,"num_ctx":self.num_ctx,"num_predict":self.num_predict},
         }
+        if self.model.lower().startswith(("qwen3", "deepseek-r1", "gpt-oss")):
+            payload["think"] = False
         try:
             body=self._send(payload)
         except HTTPError as exc:
@@ -35,7 +39,7 @@ class OllamaLLM:
             if "token repeat limit reached" in detail.lower():
                 # Small local models can get trapped in deterministic JSON loops; retry once with more varied sampling.
                 payload["messages"][0]["content"] += "\nKeep all text short. Fill each required field once and stop immediately after valid JSON."
-                payload["options"]={"temperature":0.3,"repeat_penalty":1.25,"repeat_last_n":128,"num_predict":768}
+                payload["options"]={"temperature":0.3,"repeat_penalty":1.05,"repeat_last_n":128,"num_ctx":self.num_ctx,"num_predict":self.num_predict}
                 try:
                     body=self._send(payload)
                 except HTTPError as retry_exc:
@@ -45,6 +49,8 @@ class OllamaLLM:
                 raise OllamaConnectionError(f"Ollama request failed ({exc.code}): {detail[:500]}") from exc
         except URLError as exc:
             raise OllamaConnectionError("Cannot reach Ollama at "+self.base_url+". Start the Ollama app and pull model `"+self.model+"`.") from exc
+        if body.get("done_reason") == "length":
+            raise TruncatedOutput(f"Ollama stopped at the output limit ({self.num_predict} tokens).")
         content=body.get("message",{}).get("content","")
         try:
             return schema.model_validate_json(content)
@@ -59,6 +65,7 @@ def ollama_model_available(model: str, base_url: str = "http://localhost:11434")
     except Exception:
         return False,"Ollama is not running. Open the Ollama app, then retry."
     names={item.get("name","") for item in models}
-    if model not in names and model.split(":")[0]+":latest" not in names:
+    latest_alias = ":" not in model and model + ":latest" in names
+    if model not in names and not latest_alias:
         return False,f"Model {model} is not downloaded. In PowerShell run: ollama pull {model}"
     return True,""

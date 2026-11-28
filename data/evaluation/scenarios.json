@@ -1,9 +1,68 @@
 [
- {"id":"digital_banking","name":"Retail digital banking","domain":"Digital banking","scenario":"A regional bank is replacing its retail mobile and web banking app for account views, payee management, scheduled transfers, statement downloads, secure sign-in, service notifications, accessibility, and customer support. It must connect to its existing core banking platform."},
- {"id":"payments","name":"Payments and transfers","domain":"Payments and transfers","scenario":"A bank wants an account-to-account transfer service with customer initiation, transaction limits, payment status, duplicate prevention, reversals, ledger posting, reconciliation, fraud checks, and operations queues. The project team needs to define supported payment rails and service targets."},
- {"id":"lending","name":"Loan origination","domain":"Lending and credit","scenario":"A bank is building a small-business loan origination workflow with application capture, document collection, eligibility rules, bureau and income data integrations, manual review, offer acceptance, disbursement, and audit history."},
- {"id":"cards","name":"Card servicing","domain":"Cards","scenario":"A bank is adding card servicing for debit cards, including activation, PIN reset, transaction alerts, spending controls, card replacement, fraud reporting, disputes, and integration with its card processor."},
- {"id":"fraud_aml","name":"Fraud case management","domain":"Fraud and AML","scenario":"A bank wants a case management tool for reviewing transaction monitoring alerts, prioritizing cases, recording evidence, managing investigator access, escalating decisions, tracking outcomes, and reporting operational metrics."},
- {"id":"kyc","name":"Customer onboarding and KYC","domain":"Customer onboarding and KYC","scenario":"An Indian bank wants digital onboarding for individual accounts, identity and address verification, CKYC lookup, consent, risk categorisation, branch escalation, audit history, and integration with core banking."},
- {"id":"core_banking","name":"Core banking operations","domain":"Core banking and operations","scenario":"A co-operative bank wants to modernize branch account servicing and end-of-day processing, improve ledger posting and reconciliation, retain links to a legacy system, and provide operational queues for failed transactions."}
+  {
+    "id": "digital_banking",
+    "name": "Retail digital banking",
+    "domain": "Digital banking",
+    "scenario": "A regional bank is replacing its retail mobile and web banking app for account views, payee management, scheduled transfers, statement downloads, secure sign-in, service notifications, accessibility, and customer support. It must connect to its existing core banking platform; weekly releases, student feedback, evolving requirements, staff review each release, secure personal data.",
+    "expected_sdlc": [
+      "Agile",
+      "Agile-V hybrid"
+    ]
+  },
+  {
+    "id": "payments",
+    "name": "Payments and transfers",
+    "domain": "Payments and transfers",
+    "scenario": "A bank wants an account-to-account transfer service with customer initiation, transaction limits, payment status, duplicate prevention, reversals, ledger posting, reconciliation, fraud checks, and operations queues. The project team needs to define supported payment rails and service targets; weekly CI/CD releases, encryption, transaction security, fraud risk, secure pipeline.",
+    "expected_sdlc": [
+      "DevSecOps"
+    ]
+  },
+  {
+    "id": "lending",
+    "name": "Loan origination",
+    "domain": "Lending and credit",
+    "scenario": "A bank is building a small-business loan origination workflow with application capture, document collection, eligibility rules, bureau and income data integrations, manual review, offer acceptance, disbursement, and audit history; fixed and stable requirements, regulatory by RBI, formal verification, traceability, multiple approvals and sign-off.",
+    "expected_sdlc": [
+      "Waterfall",
+      "V-Model"
+    ]
+  },
+  {
+    "id": "cards",
+    "name": "Card servicing",
+    "domain": "Cards",
+    "scenario": "A bank is adding card servicing for debit cards, including activation, PIN reset, transaction alerts, spending controls, card replacement, fraud reporting, disputes, and integration with its card processor; customer feedback each sprint, features change often, product owner available, iterative releases.",
+    "expected_sdlc": [
+      "Agile"
+    ]
+  },
+  {
+    "id": "fraud_aml",
+    "name": "Fraud case management",
+    "domain": "Fraud and AML",
+    "scenario": "A bank wants a case management tool for reviewing transaction monitoring alerts, prioritizing cases, recording evidence, managing investigator access, escalating decisions, tracking outcomes, and reporting operational metrics; scope unclear, technical risk, three old systems, regulatory rules still being interpreted.",
+    "expected_sdlc": [
+      "Spiral",
+      "Agile-V hybrid"
+    ]
+  },
+  {
+    "id": "kyc",
+    "name": "Customer onboarding and KYC",
+    "domain": "Customer onboarding and KYC",
+    "scenario": "An Indian bank wants digital onboarding for individual accounts, identity and address verification, CKYC lookup, consent, risk categorisation, branch escalation, audit history, and integration with core banking; regulated by RBI, audit and inspection, formal verification, traceability, mostly stable requirements.",
+    "expected_sdlc": [
+      "V-Model"
+    ]
+  },
+  {
+    "id": "core_banking",
+    "name": "Core banking operations",
+    "domain": "Core banking and operations",
+    "scenario": "A co-operative bank wants to modernize branch account servicing and end-of-day processing, improve ledger posting and reconciliation, retain links to a legacy system, and provide operational queues for failed transactions; stable and fixed scope, manager sign-off, fixed deadline, low regulation.",
+    "expected_sdlc": [
+      "Waterfall"
+    ]
+  }
 ]

@@ -1,14 +1,15 @@
 pydantic<3,>=2.7
 pydantic-settings<3,>=2.2
 python-dotenv<2,>=1.0
-langgraph<2,>=0.2
 chromadb<2,>=0.5
 sentence-transformers<6,>=3
 streamlit<2,>=1.38
 python-docx<2,>=1.1
-openai<3,>=1.40
 typing-extensions<5,>=4.12
 
 [dev]
 pytest<9,>=8
 ruff<1,>=0.6
+
+[openai]
+openai<3,>=1.40
